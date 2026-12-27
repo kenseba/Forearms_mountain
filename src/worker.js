@@ -22,7 +22,7 @@ async function handle(request,env){
  if(method==="GET"&&path==="/api/health"){await env.DB.prepare("SELECT 1").first();return json({ok:true,service:"sawaed-api"});}
  if(method==="GET"&&path==="/api/setup/status"){const row=await env.DB.prepare("SELECT COUNT(*) AS count FROM admins").first();return json({ownerExists:Number(row.count)>0});}
  if(method==="POST"&&path==="/api/setup/owner"){
-  if(!sameOrigin(request))return fail("طلب غير صالح.",403);
+  if(!request.headers.get("Origin")||!sameOrigin(request))return fail("طلب غير صالح.",403);
   if(!env.BOOTSTRAP_TOKEN)return fail("إعداد المدير الأول معطّل. اضبط رمز التأسيس لدى الاستضافة.",503);
   const count=await env.DB.prepare("SELECT COUNT(*) AS count FROM admins").first();if(Number(count.count)!==0)return fail("تم إنشاء حساب الإدارة بالفعل.",409);
   const body=await request.json().catch(()=>null);if(!body||["name","email","password","bootstrapToken"].some(k=>typeof body[k]!=="string"))return fail("أكمل جميع الحقول.");
