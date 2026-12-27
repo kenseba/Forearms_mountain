@@ -1,4 +1,4 @@
-const ALLOWED_ORIGINS = new Set(["https://forearms-mountain.kensebatown.workers.dev"]);
+const ALLOWED_ORIGINS = new Set(["https://forearms-mountain.kensebatown.workers.dev","https://sawaed.jabal-alakrad.workers.dev"]);
 const ROLES = new Set(["coordinator","volunteers","projects","communications","support"]);
 const PERMISSIONS = {owner:["volunteers","suggestions","members","projects"],coordinator:["volunteers","suggestions","projects"],volunteers:["volunteers"],projects:["projects"],communications:["suggestions"],support:["suggestions"]};
 const PASSWORD_ITERATIONS=210000, SESSION_SECONDS=7*86400;
@@ -13,7 +13,7 @@ const fail=(message,status=400)=>json({error:message},status);
 const clean=(v,n=500)=>typeof v==="string"?v.trim().slice(0,n):"";
 async function passwordHash(password,saltText){const salt=saltText?unb64(saltText):crypto.getRandomValues(new Uint8Array(16));const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(password),"PBKDF2",false,["deriveBits"]);const bits=await crypto.subtle.deriveBits({name:"PBKDF2",hash:"SHA-256",salt,iterations:PASSWORD_ITERATIONS},key,256);return{hash:b64(bits),salt:b64(salt)};}
 function cookie(request){const s=request.headers.get("Cookie")||"";const p=s.split(";").map(x=>x.trim()).find(x=>x.startsWith("__Host-sawaed_session="));return p?decodeURIComponent(p.slice(p.indexOf("=")+1)):"";}
-const sessionCookie=(token,max=SESSION_SECONDS)=>`__Host-sawaed_session=${token}; Path=/; HttpOnly; Secure; SameSite=None; Max-Age=${max}`;
+const sessionCookie=(token,max=SESSION_SECONDS)=>`__Host-sawaed_session=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${max}`;
 function corsHeaders(origin){return {"access-control-allow-origin":origin,"access-control-allow-credentials":"true","vary":"Origin"};}
 async function audit(env,adminId,action,type=null,id=null){await env.DB.prepare("INSERT INTO audit_log(id,admin_id,action,entity_type,entity_id) VALUES(?,?,?,?,?)").bind(uid(),adminId,action,type||"system",id).run();}
 async function currentAdmin(request,env){const token=cookie(request);if(!token)return null;return env.DB.prepare("SELECT u.id,u.name,u.email,u.role,u.status FROM admin_sessions s JOIN admin_users u ON u.id=s.admin_id WHERE s.token_hash=? AND s.expires_at>? LIMIT 1").bind(await sha(token),new Date().toISOString()).first();}
