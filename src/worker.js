@@ -28,7 +28,7 @@ async function handle(request,env){
  if(origin&&!ALLOWED_ORIGINS.has(origin))return fail("المصدر غير مسموح.",403);
  const headers=origin?corsHeaders(origin):{};
  if(method==="GET"&&path==="/api/health"){await env.DB.prepare("SELECT 1").first();return json({ok:true,service:"sawaed-api",database:"connected"},200,headers);}
- if(method==="GET"&&path==="/api/setup/status"){const r=await env.DB.prepare("SELECT COUNT(*) AS count FROM admin_users WHERE role='owner'").first();return json({ownerExists:Number(r.count)>0},200,headers);}
+ if(method==="GET"&&path==="/api/setup/status"){const r=await env.DB.prepare("SELECT COUNT(*) AS count FROM admin_users WHERE role='owner'").first();return json({ownerExists:Number(r.count)>0,setupEnabled:!!env.BOOTSTRAP_TOKEN},200,headers);}
  if(method==="POST"&&path==="/api/setup/owner"){
   if(!ALLOWED_ORIGINS.has(origin))return fail("طلب غير صالح.",403);
   if(!env.BOOTSTRAP_TOKEN)return fail("إعداد إنشاء المدير الأول لم يُفعّل بعد. يجب أن يضبطه مسؤول بالغ موثوق في إعدادات الاستضافة.",503);
