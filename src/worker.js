@@ -93,6 +93,18 @@ async function handle(request,env){
   const auth=await requirePermission(request,env,"members");if(auth.error)return auth.error;
   const rows=await env.DB.prepare("SELECT id,name,email,role,status,created_at,last_login_at FROM admins ORDER BY created_at DESC").all();return json({members:rows.results||[]});
  }
+ if(method==="PATCH"&&/^\\/api\\/admin\\/members\\/[a-f0-9-]+$/.test(path)){
+  const auth=await requirePermission(request,env,"members");if(auth.error)return auth.error;
+  const memberId=path.split("/").pop(),b=await request.json().catch(()=>null);
+  if(!b||!ROLES.has(b.role)||!["active","suspended"].includes(b.status))return fail("الدور أو حالة الحساب غير صالحين.");
+  if(memberId===auth.admin.id&&(b.status!=="active"||b.role!=="owner"))return fail("لا يمكن للمدير تعطيل حسابه أو تغيير دوره من هنا.");
+  const target=await env.DB.prepare("SELECT id,role FROM admins WHERE id=?").bind(memberId).first();
+  if(!target)return fail("العضو غير موجود.",404);
+  if(target.role==="owner")return fail("لا يمكن تعديل حساب المالك من هذه الشاشة.",403);
+  await env.DB.prepare("UPDATE admins SET role=?,status=? WHERE id=?").bind(b.role,b.status,memberId).run();
+  await audit(env,auth.admin.id,"member_updated","admin",memberId);
+  return json({ok:true});
+ }
  if(method==="GET"&&path==="/api/admin/submissions"){
   const type=url.searchParams.get("type");if(type!=="volunteers"&&type!=="suggestions")return fail("نوع الطلب غير صالح.");
   const auth=await requirePermission(request,env,type);if(auth.error)return auth.error;
