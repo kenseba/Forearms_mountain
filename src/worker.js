@@ -11,7 +11,7 @@ const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
 const fromB64 = value => Uint8Array.from(atob(value),c=>c.charCodeAt(0));
 async function passwordHash(password,saltText){const salt=saltText?fromB64(saltText):crypto.getRandomValues(new Uint8Array(16));const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(password),"PBKDF2",false,["deriveBits"]);const bits=await crypto.subtle.deriveBits({name:"PBKDF2",hash:"SHA-256",salt,iterations:PASSWORD_ITERATIONS},key,256);return{hash:b64(bits),salt:b64(salt)};}
 function cookieValue(request,name){const cookies=request.headers.get("Cookie")||"";const part=cookies.split(";").map(v=>v.trim()).find(v=>v.startsWith(name+"="));return part?decodeURIComponent(part.slice(name.length+1)):"";}
-function sameOrigin(request){const origin=request.headers.get("Origin");return !origin||new URL(origin).host===new URL(request.url).host;}
+function sameOrigin(request){const origin=request.headers.get("Origin");return !origin||new URL(origin).origin===new URL(request.url).origin;}
 async function currentAdmin(request,env){const token=cookieValue(request,"__Host-sawaed_session");if(!token)return null;return env.DB.prepare("SELECT admins.id,admins.name,admins.email,admins.role,admins.status FROM sessions JOIN admins ON admins.id=sessions.admin_id WHERE sessions.token_hash=? AND sessions.expires_at>? LIMIT 1").bind(await sha256(token),new Date().toISOString()).first();}
 const permissions={owner:["volunteers","suggestions","members","projects"],coordinator:["volunteers","suggestions","projects"],volunteers:["volunteers"],projects:["projects"],communications:["suggestions"],support:["suggestions"]};
 async function requirePermission(request,env,area){if(request.method!=="GET"&&(!request.headers.get("Origin")||!sameOrigin(request)))return{error:fail("طلب غير صالح.",403)};const admin=await currentAdmin(request,env);if(!admin||admin.status!=="active")return{error:fail("يرجى تسجيل الدخول من جديد.",401)};if(!(permissions[admin.role]||[]).includes(area))return{error:fail("ليست لديك صلاحية لهذا الإجراء.",403)};return{admin};}
@@ -52,7 +52,7 @@ async function handle(request,env){
  if(method==="POST"&&path==="/api/auth/logout"){const token=cookieValue(request,"__Host-sawaed_session");if(token)await env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(await sha256(token)).run();return json({ok:true},200,{"set-cookie":"__Host-sawaed_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0"});}
  if(method==="GET"&&path==="/api/auth/me"){const a=await currentAdmin(request,env);if(!a||a.status!=="active")return fail("غير مسجل الدخول.",401);return json({admin:{id:a.id,name:a.name,email:a.email,role:a.role}});}
  if(method==="POST"&&path==="/api/invitations/accept"){
-  if(!sameOrigin(request))return fail("طلب غير صالح.",403);const b=await request.json().catch(()=>null);
+  if(!request.headers.get("Origin")||!sameOrigin(request))return fail("طلب غير صالح.",403);const b=await request.json().catch(()=>null);
   if(!b||typeof b.token!=="string"||typeof b.password!=="string"||b.password.length<12||b.password.length>200)return fail("الرابط أو كلمة المرور غير صالحين.");
   const inv=await env.DB.prepare("SELECT * FROM invitations WHERE token_hash=? AND used_at IS NULL AND expires_at>? LIMIT 1").bind(await sha256(b.token),new Date().toISOString()).first();
   if(!inv)return fail("الدعوة غير صالحة أو منتهية أو مستخدمة.",410);
