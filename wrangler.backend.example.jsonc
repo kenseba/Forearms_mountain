@@ -5,8 +5,7 @@
   "assets": {
     "directory": ".",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*"],
-    "exclude": ["src/**","migrations/**","README.txt","wrangler.jsonc","wrangler.backend.example.jsonc"]
+    "run_worker_first": ["/api/*"]
   },
   "d1_databases": [{
     "binding": "DB",
