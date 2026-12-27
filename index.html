@@ -302,8 +302,10 @@
 
   async function setupRemoteForm(formId, endpoint, successId){
     const form=document.getElementById(formId), status=document.getElementById(successId);
+    const submitButton=form.querySelector('button[type="submit"]');submitButton.disabled=true;
     form.addEventListener('submit',async e=>{
       e.preventDefault();
+      if(!window.sawaedApiReady){status.textContent='استقبال الطلبات قيد التجهيز حالياً. يرجى المحاولة لاحقاً.';status.style.display='block';return;}
       if(!form.reportValidity())return;
       const data=Object.fromEntries(new FormData(form).entries());
       data.consent=form.querySelector('[name="consent"]').checked;
@@ -320,6 +322,12 @@
   }
   setupRemoteForm('volunteerForm','/api/public/volunteers','volunteerSuccess');
   setupRemoteForm('suggestionForm','/api/public/suggestions','suggestionSuccess');
+  window.sawaedApiReady=false;
+  fetch('/api/health',{cache:'no-store'}).then(async r=>({ok:r.ok,data:await r.json()})).then(({ok,data})=>{
+    window.sawaedApiReady=ok&&data.ok===true;
+    document.querySelectorAll('#volunteerForm button[type="submit"],#suggestionForm button[type="submit"]').forEach(b=>b.disabled=!window.sawaedApiReady);
+    if(!window.sawaedApiReady)document.querySelectorAll('#volunteerSuccess,#suggestionSuccess').forEach(el=>{el.textContent='استقبال الطلبات قيد التجهيز حالياً، ولم يتم تفعيل الإرسال بعد.';el.style.display='block';});
+  }).catch(()=>document.querySelectorAll('#volunteerSuccess,#suggestionSuccess').forEach(el=>{el.textContent='استقبال الطلبات قيد التجهيز حالياً، ولم يتم تفعيل الإرسال بعد.';el.style.display='block';}));
 </script>
 </body>
 </html>
