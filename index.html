@@ -339,7 +339,7 @@
     });
   }
   setupRemoteForm('volunteerForm','/api/public/volunteers','volunteerSuccess',d=>({
-    full_name:d.name,phone:d.phone,village:d.village,skills:d.skills,availability:d.note||''
+    full_name:d.name,phone:d.phone,village:d.village,skills:d.skills,notes:d.note||''
   }));
   setupRemoteForm('suggestionForm','/api/public/suggestions','suggestionSuccess',d=>({
     full_name:d.name||'',village:d.village||'غير محددة',category:d.type||'اقتراح عام',message:d.message
