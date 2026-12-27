@@ -59,10 +59,17 @@ async function handle(request,env){
  if(method==="POST"&&path==="/api/invitations/accept"){
   if(!ALLOWED_ORIGINS.has(origin))return fail("طلب غير صالح.",403);const parsed=await bodyJson(request);if(parsed.error)return parsed.error;const b=parsed.body;
   if(typeof b.token!=="string"||typeof b.password!=="string"||b.password.length<12||b.password.length>200)return fail("الرابط أو كلمة المرور غير صالحين.");
-  const inv=await env.DB.prepare("SELECT * FROM admin_invitations WHERE token_hash=? AND used_at IS NULL AND expires_at>? LIMIT 1").bind(await sha(b.token),new Date().toISOString()).first();if(!inv)return fail("الدعوة غير صالحة أو منتهية أو مستخدمة.",410);
+  const tokenHash=await sha(b.token),now=new Date().toISOString();
+  const inv=await env.DB.prepare("SELECT id,name,email,role FROM admin_invitations WHERE token_hash=? AND used_at IS NULL AND expires_at>? LIMIT 1").bind(tokenHash,now).first();if(!inv)return fail("الدعوة غير صالحة أو منتهية أو مستخدمة.",410);
   const p=await passwordHash(b.password),newId=uid();
-  const claim=await env.DB.prepare("UPDATE admin_invitations SET used_at=CURRENT_TIMESTAMP WHERE id=? AND used_at IS NULL AND expires_at>?").bind(inv.id,new Date().toISOString()).run();if(!claim.meta.changes)return fail("تم استخدام الدعوة أو انتهت صلاحيتها.",410);
-  try{await env.DB.prepare("INSERT INTO admin_users(id,name,email,password_hash,password_salt,role,status) VALUES(?,?,?,?,?,?,'active')").bind(newId,inv.name,inv.email,p.hash,p.salt,inv.role).run();await audit(env,newId,"invitation_accepted","admin_user",newId);}catch{return fail("تعذر تفعيل الحساب. تواصل مع مدير المبادرة.",409);}
+  try{
+   const results=await env.DB.batch([
+    env.DB.prepare("INSERT INTO admin_users(id,name,email,password_hash,password_salt,role,status) SELECT ?,name,email,?,?,role,'active' FROM admin_invitations WHERE id=? AND token_hash=? AND used_at IS NULL AND expires_at>?").bind(newId,p.hash,p.salt,inv.id,tokenHash,now),
+    env.DB.prepare("UPDATE admin_invitations SET used_at=CURRENT_TIMESTAMP WHERE id=? AND token_hash=? AND used_at IS NULL AND expires_at>?").bind(inv.id,tokenHash,now)
+   ]);
+   if(Number(results?.[0]?.meta?.changes||0)!==1||Number(results?.[1]?.meta?.changes||0)!==1)return fail("تم استخدام الدعوة أو انتهت صلاحيتها.",410);
+   await audit(env,newId,"invitation_accepted","admin_user",newId);
+  }catch{return fail("تعذر تفعيل الحساب. لم تُستهلك الدعوة إذا فشل إنشاء الحساب؛ تحقق من البريد أو تواصل مع مدير المبادرة.",409);}
   const token=randomToken(),expires=new Date(Date.now()+SESSION_SECONDS*1000).toISOString();await env.DB.prepare("INSERT INTO admin_sessions(id,admin_id,token_hash,expires_at) VALUES(?,?,?,?)").bind(uid(),newId,await sha(token),expires).run();
   return json({ok:true,message:"تم تفعيل الحساب."},201,{...headers,"set-cookie":sessionCookie(token)});
  }
