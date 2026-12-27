@@ -1,0 +1,2 @@
+CREATE TABLE IF NOT EXISTS public_submission_attempts (id TEXT PRIMARY KEY, ip_hash TEXT NOT NULL, attempted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS idx_public_submission_attempts_ip_time ON public_submission_attempts(ip_hash, attempted_at);
