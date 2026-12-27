@@ -14,7 +14,7 @@ function cookieValue(request,name){const cookies=request.headers.get("Cookie")||
 function sameOrigin(request){const origin=request.headers.get("Origin");return !origin||new URL(origin).host===new URL(request.url).host;}
 async function currentAdmin(request,env){const token=cookieValue(request,"__Host-sawaed_session");if(!token)return null;return env.DB.prepare("SELECT admins.id,admins.name,admins.email,admins.role,admins.status FROM sessions JOIN admins ON admins.id=sessions.admin_id WHERE sessions.token_hash=? AND sessions.expires_at>? LIMIT 1").bind(await sha256(token),new Date().toISOString()).first();}
 const permissions={owner:["volunteers","suggestions","members","projects"],coordinator:["volunteers","suggestions","projects"],volunteers:["volunteers"],projects:["projects"],communications:["suggestions"],support:[]};
-async function requirePermission(request,env,area){if(!sameOrigin(request))return{error:fail("طلب غير صالح.",403)};const admin=await currentAdmin(request,env);if(!admin||admin.status!=="active")return{error:fail("يرجى تسجيل الدخول من جديد.",401)};if(!(permissions[admin.role]||[]).includes(area))return{error:fail("ليست لديك صلاحية لهذا الإجراء.",403)};return{admin};}
+async function requirePermission(request,env,area){if(!request.headers.get("Origin")||!sameOrigin(request))return{error:fail("طلب غير صالح.",403)};const admin=await currentAdmin(request,env);if(!admin||admin.status!=="active")return{error:fail("يرجى تسجيل الدخول من جديد.",401)};if(!(permissions[admin.role]||[]).includes(area))return{error:fail("ليست لديك صلاحية لهذا الإجراء.",403)};return{admin};}
 async function audit(env,adminId,action,targetType=null,targetId=null){await env.DB.prepare("INSERT INTO audit_logs(id,admin_id,action,target_type,target_id) VALUES(?,?,?,?,?)").bind(uid(),adminId,action,targetType,targetId).run();}
 async function handle(request,env){
  if(!env.DB)return fail("قاعدة البيانات غير مربوطة بعد. يلزم إعداد D1 أولاً.",503);
@@ -57,7 +57,11 @@ async function handle(request,env){
   const inv=await env.DB.prepare("SELECT * FROM invitations WHERE token_hash=? AND used_at IS NULL AND expires_at>? LIMIT 1").bind(await sha256(b.token),new Date().toISOString()).first();
   if(!inv)return fail("الدعوة غير صالحة أو منتهية أو مستخدمة.",410);
   const pass=await passwordHash(b.password),adminId=uid();
-  await env.DB.batch([env.DB.prepare("INSERT INTO admins(id,name,email,password_hash,password_salt,role) VALUES(?,?,?,?,?,?)").bind(adminId,inv.name,inv.email,pass.hash,pass.salt,inv.role),env.DB.prepare("UPDATE invitations SET used_at=CURRENT_TIMESTAMP WHERE id=? AND used_at IS NULL").bind(inv.id)]);
+  const claim=await env.DB.batch([
+   env.DB.prepare("INSERT INTO admins(id,name,email,password_hash,password_salt,role) SELECT ?,name,email,?,?,role FROM invitations WHERE id=? AND used_at IS NULL AND expires_at>?").bind(adminId,pass.hash,pass.salt,inv.id,new Date().toISOString()),
+   env.DB.prepare("UPDATE invitations SET used_at=CURRENT_TIMESTAMP WHERE id=? AND used_at IS NULL AND expires_at>?").bind(inv.id,new Date().toISOString())
+  ]);
+  if(!claim[0].meta.changes)return fail("تم استخدام الدعوة أو انتهت صلاحيتها.",410);
   const token=randomToken(),expires=new Date(Date.now()+SESSION_DAYS*86400000).toISOString();
   await env.DB.prepare("INSERT INTO sessions(id,admin_id,token_hash,expires_at) VALUES(?,?,?,?)").bind(uid(),adminId,await sha256(token),expires).run();
   return json({ok:true,message:"تم تفعيل حسابك."},201,{"set-cookie":`__Host-sawaed_session=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${SESSION_DAYS*86400}`});
