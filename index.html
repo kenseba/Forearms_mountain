@@ -300,34 +300,70 @@
   nav.querySelectorAll('a').forEach(a=>a.addEventListener('click',()=>nav.classList.remove('open')));
   document.getElementById('backtop').addEventListener('click',()=>window.scrollTo({top:0,behavior:'smooth'}));
 
-  async function setupRemoteForm(formId, endpoint, successId){
+  const API_BASE='https://sawaed.jabal-alakrad.workers.dev';
+  async function setupRemoteForm(formId, endpoint, successId, mapData){
     const form=document.getElementById(formId), status=document.getElementById(successId);
-    const submitButton=form.querySelector('button[type="submit"]');submitButton.disabled=true;
+    const button=form.querySelector('button[type="submit"]');
+    button.disabled=true;
     form.addEventListener('submit',async e=>{
       e.preventDefault();
-      if(!window.sawaedApiReady){status.textContent='استقبال الطلبات قيد التجهيز حالياً. يرجى المحاولة لاحقاً.';status.style.display='block';return;}
+      if(!window.sawaedApiReady){
+        status.textContent='استقبال الطلبات غير متاح حالياً. يرجى المحاولة لاحقاً.';
+        status.style.display='block';return;
+      }
       if(!form.reportValidity())return;
-      const data=Object.fromEntries(new FormData(form).entries());
-      data.consent=form.querySelector('[name="consent"]').checked;
-      status.classList.remove('error');status.style.display='none';
-      const button=form.querySelector('button[type="submit"]');button.disabled=true;
+      const raw=Object.fromEntries(new FormData(form).entries());
+      const payload=mapData(raw);
+      status.style.display='none';button.disabled=true;
       try{
-        const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+        const response=await fetch(API_BASE+endpoint,{
+          method:'POST',
+          headers:{'Content-Type':'application/json'},
+          body:JSON.stringify(payload)
+        });
         const result=await response.json().catch(()=>({error:'تعذر قراءة استجابة الخادم.'}));
-        if(!response.ok)throw new Error(result.error||'تعذر إرسال الطلب.');
-        status.textContent=result.message||'تم الإرسال بنجاح.';status.style.display='block';form.reset();
-      }catch(error){status.textContent=error.message||'تعذر الاتصال. حاول لاحقاً.';status.classList.add('error');status.style.display='block';}
-      finally{button.disabled=false;}
+        if(!response.ok){
+          const messages={
+            rate_limited:'تم تجاوز عدد المحاولات المسموح. حاول بعد فترة.',
+            required_fields_missing:'يرجى التأكد من تعبئة الحقول المطلوبة.',
+            origin_not_allowed:'تعذر التحقق من مصدر الطلب.'
+          };
+          throw new Error(messages[result.error]||'تعذر إرسال الطلب حالياً. حاول لاحقاً.');
+        }
+        status.textContent=result.message||'تم الإرسال بنجاح.';
+        status.style.display='block';form.reset();
+      }catch(error){
+        status.textContent=error.message||'تعذر الاتصال بالخادم. حاول لاحقاً.';
+        status.style.display='block';
+      }finally{button.disabled=!window.sawaedApiReady;}
     });
   }
-  setupRemoteForm('volunteerForm','/api/public/volunteers','volunteerSuccess');
-  setupRemoteForm('suggestionForm','/api/public/suggestions','suggestionSuccess');
+  setupRemoteForm('volunteerForm','/api/public/volunteers','volunteerSuccess',d=>({
+    full_name:d.name,phone:d.phone,village:d.village,skills:d.skills,availability:d.note||''
+  }));
+  setupRemoteForm('suggestionForm','/api/public/suggestions','suggestionSuccess',d=>({
+    full_name:d.name||'',village:d.village||'غير محددة',category:d.type||'اقتراح عام',message:d.message
+  }));
   window.sawaedApiReady=false;
-  fetch('/api/health',{cache:'no-store'}).then(async r=>({ok:r.ok,data:await r.json()})).then(({ok,data})=>{
-    window.sawaedApiReady=ok&&data.ok===true;
-    document.querySelectorAll('#volunteerForm button[type="submit"],#suggestionForm button[type="submit"]').forEach(b=>b.disabled=!window.sawaedApiReady);
-    if(!window.sawaedApiReady)document.querySelectorAll('#volunteerSuccess,#suggestionSuccess').forEach(el=>{el.textContent='استقبال الطلبات قيد التجهيز حالياً، ولم يتم تفعيل الإرسال بعد.';el.style.display='block';});
-  }).catch(()=>document.querySelectorAll('#volunteerSuccess,#suggestionSuccess').forEach(el=>{el.textContent='استقبال الطلبات قيد التجهيز حالياً، ولم يتم تفعيل الإرسال بعد.';el.style.display='block';}));
+  fetch(API_BASE+'/api/health',{cache:'no-store'})
+    .then(async r=>({ok:r.ok,data:await r.json()}))
+    .then(({ok,data})=>{
+      window.sawaedApiReady=ok&&data.ok===true;
+      document.querySelectorAll('#volunteerForm button[type="submit"],#suggestionForm button[type="submit"]')
+        .forEach(b=>b.disabled=!window.sawaedApiReady);
+      if(!window.sawaedApiReady){
+        document.querySelectorAll('#volunteerSuccess,#suggestionSuccess').forEach(el=>{
+          el.textContent='استقبال الطلبات غير متاح حالياً، ولم يتم تفعيل الإرسال.';
+          el.style.display='block';
+        });
+      }
+    })
+    .catch(()=>{
+      document.querySelectorAll('#volunteerSuccess,#suggestionSuccess').forEach(el=>{
+        el.textContent='تعذر الاتصال بخدمة استقبال الطلبات حالياً.';
+        el.style.display='block';
+      });
+    });
 </script>
 </body>
 </html>
