@@ -1,0 +1,6 @@
+src/
+migrations/
+docs/
+README.txt
+wrangler.jsonc
+wrangler.backend.example.jsonc
