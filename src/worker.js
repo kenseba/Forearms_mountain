@@ -61,7 +61,7 @@ async function handle(request,env){
   const parsed=await bodyJson(request);if(parsed.error)return parsed.error;const b=parsed.body;
   if(typeof b.currentPassword!=="string"||!b.currentPassword||b.currentPassword.length>200)return fail("أدخل كلمة المرور الحالية للتأكيد.");
   const name=clean(b.name,100),email=clean(b.email,190).toLowerCase(),newPassword=typeof b.newPassword==="string"?b.newPassword:"";
-  if(!name||!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email))return fail("تحقق من الاسم والبريد الإلكتروني.");
+  if(!name||!/^[^\s@]+@[^\s@]+\\.[^\s@]+$/.test(email))return fail("تحقق من الاسم والبريد الإلكتروني.");
   if(newPassword&&(newPassword.length<12||newPassword.length>200))return fail("كلمة المرور الجديدة يجب أن تكون 12 محرفاً على الأقل.");
   const account=await env.DB.prepare("SELECT id,password_hash,password_salt FROM admin_users WHERE id=? AND role='owner' AND status='active'").bind(admin.id).first();if(!account)return fail("حساب المالك غير متاح.",404);
   const check=await passwordHash(b.currentPassword,account.password_salt);if(check.hash!==account.password_hash)return fail("كلمة المرور الحالية غير صحيحة.",403);
