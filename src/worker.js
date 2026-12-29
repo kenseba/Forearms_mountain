@@ -89,7 +89,7 @@ async function handle(request,env){
   let verificationId=null,verificationHash=null;
   if(emailChanged){
    const code=clean(b.verificationCode,6);
-   if(!/^\\d{6}$/.test(code))return fail("أرسل رمز التحقق إلى البريد الجديد وأدخله أولاً.");
+   if(!/^[0-9]{6}$/.test(code))return fail("أرسل رمز التحقق إلى البريد الجديد وأدخله أولاً.");
    const challenge=await env.DB.prepare("SELECT id,code_hash,expires_at,attempts FROM owner_email_verifications WHERE owner_id=? AND target_email=? LIMIT 1").bind(admin.id,email).first();
    if(!challenge||challenge.expires_at<=new Date().toISOString()||Number(challenge.attempts)>=5)return fail("رمز التحقق منتهي أو غير صالح. أرسل رمزاً جديداً.",400);
    verificationHash=await sha(admin.id+":"+email+":"+code);
