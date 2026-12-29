@@ -1,9 +1,6 @@
 -- Additive migration: preserve all existing public submissions and legacy tables.
 -- Admin authentication uses separate tables to avoid conflicting with the existing admins schema.
 
-ALTER TABLE volunteers ADD COLUMN admin_note TEXT;
-ALTER TABLE suggestions ADD COLUMN admin_note TEXT;
-
 CREATE TABLE IF NOT EXISTS admin_users (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
