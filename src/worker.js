@@ -1,7 +1,7 @@
 const ALLOWED_ORIGINS = new Set(["https://forearms-mountain.kensebatown.workers.dev","https://sawaed.jabal-alakrad.workers.dev"]);
 const ROLES = new Set(["coordinator","volunteers","projects","communications","support"]);
 const PERMISSIONS = {owner:["volunteers","suggestions","members","projects"],coordinator:["volunteers","suggestions","projects"],volunteers:["volunteers"],projects:["projects"],communications:["suggestions"],support:["suggestions"]};
-const PASSWORD_ITERATIONS=210000, SESSION_SECONDS=7*86400;
+const PASSWORD_ITERATIONS=100000, SESSION_SECONDS=7*86400;
 const uid=()=>crypto.randomUUID();
 const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");
 const sha=async s=>hex(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s)));
