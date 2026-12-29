@@ -56,15 +56,46 @@ async function handle(request,env){
  }
  if(method==="POST"&&path==="/api/auth/logout"){const t=cookie(request);if(t)await env.DB.prepare("DELETE FROM admin_sessions WHERE token_hash=?").bind(await sha(t)).run();return json({ok:true},200,{...headers,"set-cookie":sessionCookie("",0)});}
  if(method==="GET"&&path==="/api/auth/me"){const a=await currentAdmin(request,env);if(!a||a.status!=="active")return fail("غير مسجل الدخول.",401);return json({admin:{id:a.id,name:a.name,email:a.email,role:a.role}},200,headers);}
+ if(method==="POST"&&path==="/api/admin/owner/email-verification/request"){
+  const admin=await currentAdmin(request,env);if(!admin||admin.status!=="active"||admin.role!=="owner")return fail("هذا الإجراء مخصص لمدير المبادرة.",403);
+  const parsed=await bodyJson(request);if(parsed.error)return parsed.error;const b=parsed.body;
+  const email=clean(b.email,190).toLowerCase();
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return fail("أدخل بريداً إلكترونياً صالحاً.");
+  if(typeof b.currentPassword!=="string"||!b.currentPassword||b.currentPassword.length>200)return fail("أدخل كلمة المرور الحالية للتأكيد.");
+  const account=await env.DB.prepare("SELECT password_hash,password_salt FROM admin_users WHERE id=? AND role='owner' AND status='active'").bind(admin.id).first();
+  if(!account)return fail("حساب المدير غير متاح.",404);
+  const check=await passwordHash(b.currentPassword,account.password_salt);if(check.hash!==account.password_hash)return fail("كلمة المرور الحالية غير صحيحة.",403);
+  if(!env.EMAILJS_SERVICE_ID||!env.EMAILJS_TEMPLATE_ID||!env.EMAILJS_PUBLIC_KEY||!env.EMAILJS_PRIVATE_KEY)return fail("إعدادات خدمة البريد غير مكتملة.",503);
+  if(!await rate(env,await ipKey(request,"owner-email-code"),3,900))return fail("طلبات كثيرة. حاول بعد 15 دقيقة.",429);
+  const code=String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,"0"),challengeId=uid(),expires=new Date(Date.now()+10*60*1000).toISOString();
+  const codeHash=await sha(admin.id+":"+email+":"+code);
+  await env.DB.prepare("DELETE FROM owner_email_verifications WHERE owner_id=?").bind(admin.id).run();
+  await env.DB.prepare("INSERT INTO owner_email_verifications(id,owner_id,target_email,code_hash,expires_at,attempts) VALUES(?,?,?,?,?,0)").bind(challengeId,admin.id,email,codeHash,expires).run();
+  const mail=await fetch("https://api.emailjs.com/api/v1.0/email/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({service_id:env.EMAILJS_SERVICE_ID,template_id:env.EMAILJS_TEMPLATE_ID,user_id:env.EMAILJS_PUBLIC_KEY,accessToken:env.EMAILJS_PRIVATE_KEY,template_params:{passcode:code,to_email:email,to_name:admin.name}})});
+  if(!mail.ok){await env.DB.prepare("DELETE FROM owner_email_verifications WHERE id=?").bind(challengeId).run();return fail("تعذر إرسال رمز التحقق عبر خدمة البريد. تحقق من إعداد قالب EmailJS.",502);}
+  await audit(env,admin.id,"owner_email_verification_sent","admin_user",admin.id);
+  return json({ok:true,message:"تم إرسال رمز التحقق إلى البريد الجديد. صلاحيته 10 دقائق."},200,headers);
+ }
  if(method==="POST"&&path==="/api/admin/owner"){
   const admin=await currentAdmin(request,env);if(!admin||admin.status!=="active")return fail("يرجى تسجيل الدخول من جديد.",401);if(admin.role!=="owner")return fail("هذا الإجراء مخصص لمدير المبادرة.",403);
   const parsed=await bodyJson(request);if(parsed.error)return parsed.error;const b=parsed.body;
   if(typeof b.currentPassword!=="string"||!b.currentPassword||b.currentPassword.length>200)return fail("أدخل كلمة المرور الحالية للتأكيد.");
   const name=clean(b.name,100),email=clean(b.email,190).toLowerCase(),newPassword=typeof b.newPassword==="string"?b.newPassword:"";
-  if(!name||!/^[^\s@]+@[^\s@]+\\.[^\s@]+$/.test(email))return fail("تحقق من الاسم والبريد الإلكتروني.");
+  if(!name||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return fail("تحقق من الاسم والبريد الإلكتروني.");
   if(newPassword&&(newPassword.length<12||newPassword.length>200))return fail("كلمة المرور الجديدة يجب أن تكون 12 محرفاً على الأقل.");
-  const account=await env.DB.prepare("SELECT id,password_hash,password_salt FROM admin_users WHERE id=? AND role='owner' AND status='active'").bind(admin.id).first();if(!account)return fail("حساب المالك غير متاح.",404);
+  const account=await env.DB.prepare("SELECT id,email,password_hash,password_salt FROM admin_users WHERE id=? AND role='owner' AND status='active'").bind(admin.id).first();if(!account)return fail("حساب المالك غير متاح.",404);
   const check=await passwordHash(b.currentPassword,account.password_salt);if(check.hash!==account.password_hash)return fail("كلمة المرور الحالية غير صحيحة.",403);
+  if(email!==String(account.email).toLowerCase()){
+   const code=clean(b.verificationCode,6);
+   if(!/^\d{6}$/.test(code))return fail("أرسل رمز التحقق إلى البريد الجديد وأدخله أولاً.");
+   const challenge=await env.DB.prepare("SELECT id,code_hash,expires_at,attempts FROM owner_email_verifications WHERE owner_id=? AND target_email=? LIMIT 1").bind(admin.id,email).first();
+   if(!challenge||challenge.expires_at<=new Date().toISOString()||Number(challenge.attempts)>=5)return fail("رمز التحقق منتهي أو غير صالح. أرسل رمزاً جديداً.",400);
+   if(await sha(admin.id+":"+email+":"+code)!==challenge.code_hash){
+    await env.DB.prepare("UPDATE owner_email_verifications SET attempts=attempts+1 WHERE id=?").bind(challenge.id).run();
+    return fail("رمز التحقق غير صحيح.",403);
+   }
+   await env.DB.prepare("DELETE FROM owner_email_verifications WHERE id=?").bind(challenge.id).run();
+  }
   const credentials=newPassword?await passwordHash(newPassword):{hash:account.password_hash,salt:account.password_salt};
   const token=randomToken(),expires=new Date(Date.now()+SESSION_SECONDS*1000).toISOString();
   try{
