@@ -85,30 +85,33 @@ async function handle(request,env){
   if(newPassword&&(newPassword.length<12||newPassword.length>200))return fail("كلمة المرور الجديدة يجب أن تكون 12 محرفاً على الأقل.");
   const account=await env.DB.prepare("SELECT id,email,password_hash,password_salt FROM admin_users WHERE id=? AND role='owner' AND status='active'").bind(admin.id).first();if(!account)return fail("حساب المالك غير متاح.",404);
   const check=await passwordHash(b.currentPassword,account.password_salt);if(check.hash!==account.password_hash)return fail("كلمة المرور الحالية غير صحيحة.",403);
-  if(email!==String(account.email).toLowerCase()){
+  const emailChanged=email!==String(account.email).toLowerCase();
+  let verificationId=null,verificationHash=null;
+  if(emailChanged){
    const code=clean(b.verificationCode,6);
-   if(!/^\d{6}$/.test(code))return fail("أرسل رمز التحقق إلى البريد الجديد وأدخله أولاً.");
+   if(!/^\\d{6}$/.test(code))return fail("أرسل رمز التحقق إلى البريد الجديد وأدخله أولاً.");
    const challenge=await env.DB.prepare("SELECT id,code_hash,expires_at,attempts FROM owner_email_verifications WHERE owner_id=? AND target_email=? LIMIT 1").bind(admin.id,email).first();
    if(!challenge||challenge.expires_at<=new Date().toISOString()||Number(challenge.attempts)>=5)return fail("رمز التحقق منتهي أو غير صالح. أرسل رمزاً جديداً.",400);
-   if(await sha(admin.id+":"+email+":"+code)!==challenge.code_hash){
-    await env.DB.prepare("UPDATE owner_email_verifications SET attempts=attempts+1 WHERE id=?").bind(challenge.id).run();
+   verificationHash=await sha(admin.id+":"+email+":"+code);
+   if(verificationHash!==challenge.code_hash){
+    await env.DB.prepare("UPDATE owner_email_verifications SET attempts=attempts+1 WHERE id=? AND attempts<5").bind(challenge.id).run();
     return fail("رمز التحقق غير صحيح.",403);
    }
+   verificationId=challenge.id;
   }
   const credentials=newPassword?await passwordHash(newPassword):{hash:account.password_hash,salt:account.password_salt};
   const token=randomToken(),expires=new Date(Date.now()+SESSION_SECONDS*1000).toISOString();
   try{
-   const statements=[
-    env.DB.prepare("UPDATE admin_users SET name=?,email=?,password_hash=?,password_salt=? WHERE id=? AND role='owner' AND (?=0 OR EXISTS (SELECT 1 FROM owner_email_verifications WHERE owner_id=? AND target_email=? AND code_hash=? AND expires_at>? AND attempts<5))").bind(name,email,credentials.hash,credentials.salt,admin.id,email===String(account.email).toLowerCase()?0:1,admin.id,email,await sha(admin.id+":"+email+":"+clean(b.verificationCode,6)),new Date().toISOString())
-   ];
-   if(email!==String(account.email).toLowerCase()) statements.push(env.DB.prepare("DELETE FROM owner_email_verifications WHERE owner_id=? AND target_email=? AND code_hash=?").bind(admin.id,email,await sha(admin.id+":"+email+":"+clean(b.verificationCode,6))));
-   statements.push(
+   const update=env.DB.prepare("UPDATE admin_users SET name=?,email=?,password_hash=?,password_salt=? WHERE id=? AND role='owner' AND (?=0 OR EXISTS (SELECT 1 FROM owner_email_verifications WHERE id=? AND owner_id=? AND target_email=? AND code_hash=? AND expires_at>? AND attempts<5))").bind(name,email,credentials.hash,credentials.salt,admin.id,emailChanged?1:0,verificationId,admin.id,email,verificationHash,new Date().toISOString());
+   const statements=[update];
+   if(emailChanged) statements.push(env.DB.prepare("DELETE FROM owner_email_verifications WHERE id=? AND owner_id=? AND target_email=? AND code_hash=?").bind(verificationId,admin.id,email,verificationHash));
+   const results=await env.DB.batch(statements);
+   if(Number(results?.[0]?.meta?.changes||0)!==1)return fail("رمز التحقق غير صالح أو استُخدم مسبقاً. أرسل رمزاً جديداً.",409);
+   await env.DB.batch([
     env.DB.prepare("DELETE FROM admin_sessions WHERE admin_id=?").bind(admin.id),
     env.DB.prepare("INSERT INTO admin_sessions(id,admin_id,token_hash,expires_at) VALUES(?,?,?,?)").bind(uid(),admin.id,await sha(token),expires),
     env.DB.prepare("INSERT INTO audit_log(id,admin_id,action,entity_type,entity_id) VALUES(?,?,'owner_account_updated','admin_user',?)").bind(uid(),admin.id,admin.id)
-   );
-   const results=await env.DB.batch(statements);
-   if(Number(results?.[0]?.meta?.changes||0)!==1)return fail("رمز التحقق غير صالح أو استُخدم مسبقاً. أرسل رمزاً جديداً.",409);
+   ]);
   }catch{return fail("تعذر حفظ التعديلات. قد يكون البريد مستخدماً من حساب آخر.",409);}
   return json({ok:true,admin:{id:admin.id,name,email,role:"owner"}},200,{...headers,"set-cookie":sessionCookie(token)});
  }
