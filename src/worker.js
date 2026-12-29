@@ -56,6 +56,28 @@ async function handle(request,env){
  }
  if(method==="POST"&&path==="/api/auth/logout"){const t=cookie(request);if(t)await env.DB.prepare("DELETE FROM admin_sessions WHERE token_hash=?").bind(await sha(t)).run();return json({ok:true},200,{...headers,"set-cookie":sessionCookie("",0)});}
  if(method==="GET"&&path==="/api/auth/me"){const a=await currentAdmin(request,env);if(!a||a.status!=="active")return fail("غير مسجل الدخول.",401);return json({admin:{id:a.id,name:a.name,email:a.email,role:a.role}},200,headers);}
+ if(method==="POST"&&path==="/api/admin/owner"){
+  const admin=await currentAdmin(request,env);if(!admin||admin.status!=="active")return fail("يرجى تسجيل الدخول من جديد.",401);if(admin.role!=="owner")return fail("هذا الإجراء مخصص لمدير المبادرة.",403);
+  const parsed=await bodyJson(request);if(parsed.error)return parsed.error;const b=parsed.body;
+  if(typeof b.currentPassword!=="string"||!b.currentPassword||b.currentPassword.length>200)return fail("أدخل كلمة المرور الحالية للتأكيد.");
+  const name=clean(b.name,100),email=clean(b.email,190).toLowerCase(),newPassword=typeof b.newPassword==="string"?b.newPassword:"";
+  if(!name||!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email))return fail("تحقق من الاسم والبريد الإلكتروني.");
+  if(newPassword&&(newPassword.length<12||newPassword.length>200))return fail("كلمة المرور الجديدة يجب أن تكون 12 محرفاً على الأقل.");
+  const account=await env.DB.prepare("SELECT id,password_hash,password_salt FROM admin_users WHERE id=? AND role='owner' AND status='active'").bind(admin.id).first();if(!account)return fail("حساب المالك غير متاح.",404);
+  const check=await passwordHash(b.currentPassword,account.password_salt);if(check.hash!==account.password_hash)return fail("كلمة المرور الحالية غير صحيحة.",403);
+  const credentials=newPassword?await passwordHash(newPassword):{hash:account.password_hash,salt:account.password_salt};
+  const token=randomToken(),expires=new Date(Date.now()+SESSION_SECONDS*1000).toISOString();
+  try{
+   const results=await env.DB.batch([
+    env.DB.prepare("UPDATE admin_users SET name=?,email=?,password_hash=?,password_salt=? WHERE id=? AND role='owner'").bind(name,email,credentials.hash,credentials.salt,admin.id),
+    env.DB.prepare("DELETE FROM admin_sessions WHERE admin_id=?").bind(admin.id),
+    env.DB.prepare("INSERT INTO admin_sessions(id,admin_id,token_hash,expires_at) VALUES(?,?,?,?)").bind(uid(),admin.id,await sha(token),expires),
+    env.DB.prepare("INSERT INTO audit_log(id,admin_id,action,entity_type,entity_id) VALUES(?,?,'owner_account_updated','admin_user',?)").bind(uid(),admin.id,admin.id)
+   ]);
+   if(Number(results?.[0]?.meta?.changes||0)!==1)return fail("تعذر تحديث حساب المالك.",409);
+  }catch{return fail("تعذر حفظ التعديلات. قد يكون البريد مستخدماً من حساب آخر.",409);}
+  return json({ok:true,admin:{id:admin.id,name,email,role:"owner"}},200,{...headers,"set-cookie":sessionCookie(token)});
+ }
  if(method==="POST"&&path==="/api/invitations/accept"){
   if(!ALLOWED_ORIGINS.has(origin))return fail("طلب غير صالح.",403);const parsed=await bodyJson(request);if(parsed.error)return parsed.error;const b=parsed.body;
   if(typeof b.token!=="string"||typeof b.password!=="string"||b.password.length<12||b.password.length>200)return fail("الرابط أو كلمة المرور غير صالحين.");
