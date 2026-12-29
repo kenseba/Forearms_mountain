@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX IF NOT EXISTS idx_single_owner ON admins(role) WHERE role='owner';
